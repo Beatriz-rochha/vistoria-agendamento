@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agendamento de Vistoria</title>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@3.3.2/dist/tailwind.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+  <div class="bg-white shadow-xl rounded-2xl p-6 w-full max-w-lg">
+    <h1 class="text-2xl font-bold text-center mb-4">Agendamento de Vistoria</h1>
+    <form id="formAgendamento" class="space-y-3">
+      <input id="nome" type="text" placeholder="Nome do morador" class="w-full border p-2 rounded" required>
+      <input id="imovel" type="text" placeholder="Identificação do imóvel (ex: Apto 102)" class="w-full border p-2 rounded" required>
+      
+      <!-- Seleção de datas -->
+      <label class="block text-gray-700 font-semibold mt-2">Selecione a data:</label>
+      <select id="data" class="w-full border p-2 rounded" required>
+        <option value="">-- Escolha uma data --</option>
+        <option value="2025-11-07">07/11/2025</option>
+        <option value="2025-11-08">08/11/2025</option>
+        <option value="2025-11-15">15/11/2025</option>
+        <option value="2025-11-16">16/11/2025</option>
+      </select>
+
+      <!-- Seleção de horários -->
+      <label class="block text-gray-700 font-semibold mt-2">Selecione o horário:</label>
+      <select id="hora" class="w-full border p-2 rounded" required>
+        <option value="">-- Escolha o horário --</option>
+      </select>
+
+      <button type="submit" class="bg-blue-600 text-white w-full py-2 rounded hover:bg-blue-700 transition">Agendar</button>
+    </form>
+  </div>
+
+  <div class="bg-white shadow-md rounded-2xl p-4 mt-6 w-full max-w-lg">
+    <h2 class="text-xl font-semibold mb-3 text-center">Agendamentos Confirmados</h2>
+    <ul id="listaAgendamentos" class="divide-y divide-gray-200"></ul>
+  </div>
+
+  <script>
+    // 🔥 CONFIGURAÇÃO DO FIREBASE
+    const firebaseConfig = {
+      apiKey: "SUA_API_KEY",
+      authDomain: "SEU_PROJETO.firebaseapp.com",
+      databaseURL: "https://SEU_PROJETO-default-rtdb.firebaseio.com",
+      projectId: "SEU_PROJETO",
+      storageBucket: "SEU_PROJETO.appspot.com",
+      messagingSenderId: "SEU_ID",
+      appId: "SEU_APP_ID"
+    };
+
+    const app = firebase.initializeApp(firebaseConfig);
+    const db = firebase.database(app);
+
+    const form = document.getElementById('formAgendamento');
+    const lista = document.getElementById('listaAgendamentos');
+    const selectData = document.getElementById('data');
+    const selectHora = document.getElementById('hora');
+
+    const datasPermitidas = ["2025-11-07", "2025-11-08", "2025-11-15", "2025-11-16"];
+    const horariosPadrao = [
+      "08:00", "08:30", "09:00", "09:30",
+      "10:00", "10:30", "11:00", "11:30",
+      "14:00", "14:30", "15:00", "15:30",
+      "16:00", "16:30", "17:00"
+    ];
+
+    // Atualiza os horários disponíveis conforme a data selecionada
+    selectData.addEventListener('change', () => {
+      const dataSelecionada = selectData.value;
+      atualizarHorariosDisponiveis(dataSelecionada);
+    });
+
+    async function atualizarHorariosDisponiveis(data) {
+      selectHora.innerHTML = `<option value="">-- Escolha o horário --</option>`;
+      if (!data) return;
+
+      const snapshot = await firebase.database().ref('agendamentos').once('value');
+      const dados = snapshot.val() || {};
+      const ocupados = Object.values(dados)
+        .filter(a => a.data === data)
+        .map(a => a.hora);
+
+      horariosPadrao.forEach(h => {
+        const opt = document.createElement('option');
+        opt.value = h;
+        opt.textContent = ocupados.includes(h) ? `${h} (ocupado)` : h;
+        opt.disabled = ocupados.includes(h);
+        selectHora.appendChild(opt);
+      });
+    }
+
+    // Envio do agendamento
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nome = form.nome.value.trim();
+      const imovel = form.imovel.value.trim();
+      const data = form.data.value;
+      const hora = form.hora.value;
+
+      if (!nome || !imovel || !data || !hora) return alert('Preencha todos os campos!');
+      if (!datasPermitidas.includes(data)) return alert('Data inválida!');
+
+      // Verificar se já existe agendamento para o mesmo horário e data
+      const snapshot = await firebase.database().ref('agendamentos').once('value');
+      const dados = snapshot.val() || {};
+      const conflito = Object.values(dados).find(a => a.data === data && a.hora === hora);
+      if (conflito) return alert('Esse horário já foi reservado! Escolha outro.');
+
+      await firebase.database().ref('agendamentos').push({ nome, imovel, data, hora });
+      form.reset();
+      selectHora.innerHTML = '<option value="">-- Escolha o horário --</option>';
+      alert('Agendamento realizado com sucesso!');
+      atualizarHorariosDisponiveis(data);
+    });
+
+    // Exibir agendamentos em tempo real
+    firebase.database().ref('agendamentos').on('value', (snapshot) => {
+      lista.innerHTML = '';
+      const dados = snapshot.val();
+      if (!dados) {
+        lista.innerHTML = '<li class="text-center text-gray-500 py-2">Nenhum agendamento ainda</li>';
+        return;
+      }
+      Object.entries(dados).forEach(([id, ag]) => {
+        const li = document.createElement('li');
+        li.className = "py-2 px-2 hover:bg-gray-50";
+        li.innerHTML = `
+          <div class="flex justify-between">
+            <div><strong>${ag.nome}</strong> — ${ag.imovel}</div>
+            <div>📅 ${new Date(ag.data).toLocaleDateString('pt-BR')} ⏰ ${ag.hora}</div>
+          </div>
+        `;
+        lista.appendChild(li);
+      });
+    });
+  </script>
+</body>
+</html>
